@@ -1,0 +1,87 @@
+{
+  "hero": {
+    "mainImage": "/uploads/hero_bg_transparent.png"
+  },
+  "banners": [
+    {
+      "id": 1,
+      "image": "/uploads/1775886370717-7beo7l.png"
+    },
+    {
+      "id": 2,
+      "image": "/uploads/1775888618702-s1rhfm.png"
+    }
+  ],
+  "products": [
+    {
+      "id": 1,
+      "category": "School Bags",
+      "title": "SB02",
+      "desc": "Designed for comfort, engineered for durability. Multi-compartment layouts for the modern student.",
+      "image": "/uploads/1775897344523-ahgam2.png"
+    },
+    {
+      "id": 2,
+      "category": "Travel Bags",
+      "title": "FL24",
+      "desc": "Weather-resistant materials built to withstand the toughest journeys without compromising style.",
+      "image": "/uploads/1775897353409-yy6clt.png"
+    },
+    {
+      "id": 3,
+      "category": "Office Bags",
+      "title": "FB212",
+      "desc": "Sleek, professional carriers with dedicated tech sleeves and premium hardware.",
+      "image": "/uploads/1775897357344-262vp7.png"
+    },
+    {
+      "id": 4,
+      "category": "School Bags",
+      "title": "AS19",
+      "desc": "Product description",
+      "image": "/uploads/1775897348017-mjqral.png"
+    },
+    {
+      "id": 5,
+      "category": "School Bags",
+      "title": "FB12",
+      "desc": "Product description",
+      "image": "/uploads/1775897350654-4l27fk.png"
+    }
+  ],
+  "manufacturing": {
+    "image": "/uploads/1775651557175-k3hgyk.png"
+  },
+  "parallax": [
+    {
+      "id": 1,
+      "image": "/uploads/1775651360766-oqpz0g.png",
+      "alt": "Backpack"
+    },
+    {
+      "id": 2,
+      "image": "/uploads/1775651363653-t6hu7n.png",
+      "alt": "Briefcase"
+    },
+    {
+      "id": 3,
+      "image": "/uploads/1775651366162-t959cn.png",
+      "alt": "Duffle"
+    },
+    {
+      "id": 4,
+      "image": "/uploads/1775651368735-9sov7i.png",
+      "alt": "Leather Bag"
+    }
+  ],
+  "sectionOrder": [
+    "banner",
+    "hero",
+    "about",
+    "products",
+    "manufacturing",
+    "whyus",
+    "testimonials",
+    "contact"
+  ]
+}
