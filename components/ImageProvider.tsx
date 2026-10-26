@@ -1,8 +1,6 @@
 "use client";
 import { createContext, useContext, useEffect, useState, ReactNode } from "react";
 import type { ImageConfig } from "@/lib/types";
-import { doc, onSnapshot } from "firebase/firestore";
-import { db } from "@/lib/firebase";
 
 const defaultConfig: ImageConfig = {
   hero: { mainImage: "" },
@@ -32,28 +30,29 @@ export function ImageProvider({ children, initialConfig }: { children: ReactNode
   const [config, setConfig] = useState<ImageConfig>(initialConfig || defaultConfig);
 
   useEffect(() => {
-    // If we're providing static initial config, we might skip live updates.
-    // However, since we want real-time capability globally, we'll sub to onSnapshot!
-    
-    // Safety check just to prevent crashing if Firebase logic throws missing API keys
-    if (!process.env.NEXT_PUBLIC_FIREBASE_API_KEY || process.env.NEXT_PUBLIC_FIREBASE_API_KEY === "XXXX") {
-      console.warn("Firebase API key missing or invalid. Check your .env.local file. Falling back to default config.");
-      return;
+    const loadServerConfig = async () => {
+      try {
+        const res = await fetch("/api/config");
+        if (res.ok) {
+          const data = await res.json();
+          setConfig(data);
+        }
+      } catch (e) {
+        console.error("Server config load failed:", e);
+      }
+    };
+
+    if (!initialConfig) {
+      loadServerConfig();
     }
 
-    try {
-      const docRef = doc(db, "config", "main");
-      const unsubscribe = onSnapshot(docRef, (docSnap) => {
-        if (docSnap.exists()) {
-          setConfig(docSnap.data() as ImageConfig);
-        }
-      });
-      return () => unsubscribe();
-    } catch (e) {
-      console.error("Firebase listen failed:", e);
-    }
-  }, []);
+    const handleUpdate = () => {
+      loadServerConfig();
+    };
+
+    window.addEventListener("config-updated", handleUpdate);
+    return () => window.removeEventListener("config-updated", handleUpdate);
+  }, [initialConfig]);
 
   return <ImageContext.Provider value={config}>{children}</ImageContext.Provider>;
 }
-

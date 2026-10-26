@@ -1,12 +1,10 @@
 "use client";
 import { useState, useEffect, useRef } from "react";
 import type { ImageConfig } from "@/lib/types";
-import { Upload, Save, LogIn, Image as ImageIcon, Layers, Factory, Move, Plus, Trash2, Eye, FileText, PanelTop, LayoutList, GripVertical, MessageSquareText } from "lucide-react";
-import { doc, getDoc, setDoc, collection, query, orderBy, onSnapshot } from "firebase/firestore";
-import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
-import { db, storage } from "@/lib/firebase";
+import { Upload, Save, LogIn, Image as ImageIcon, Layers, Factory, Move, Plus, Trash2, Eye, FileText, PanelTop, LayoutList, GripVertical, MessageSquareText, LogOut, ShieldCheck } from "lucide-react";
+import DOMPurify from "isomorphic-dompurify";
 
-const ADMIN_PASSWORD = "admin2024";
+type Message = { id: string | number; name: string; phone: string; message: string; createdAt: string };
 
 function ImageUploader({ currentUrl, onUpdate, label }: { currentUrl: string; onUpdate: (url: string) => void; label: string }) {
   const [uploading, setUploading] = useState(false);
@@ -17,26 +15,34 @@ function ImageUploader({ currentUrl, onUpdate, label }: { currentUrl: string; on
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+
+    const validTypes = ['image/jpeg', 'image/png', 'image/webp'];
+    if (!validTypes.includes(file.type)) {
+      alert("Invalid file type. Only JPEG, PNG, and WebP are allowed.");
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      alert("File is too large. Maximum size is 2MB.");
+      return;
+    }
+
     setUploading(true);
     try {
-      const bytes = await file.arrayBuffer();
-      const uint8Array = new Uint8Array(bytes);
-      
-      const ext = file.name.split(".").pop();
-      const filename = `${Date.now()}-${Math.random().toString(36).substring(2, 8)}.${ext}`;
-      const storageRef = ref(storage, `uploads/${filename}`);
-      
-      const snapshot = await uploadBytes(storageRef, uint8Array, {
-        contentType: file.type,
-      });
-
-      const downloadURL = await getDownloadURL(snapshot.ref);
-      onUpdate(downloadURL);
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        onUpdate(reader.result as string);
+        setUploading(false);
+      };
+      reader.onerror = () => {
+        alert("Upload failed");
+        setUploading(false);
+      };
+      reader.readAsDataURL(file);
     } catch (err) {
       console.error(err);
       alert("Upload failed");
+      setUploading(false);
     }
-    setUploading(false);
   };
 
   return (
@@ -88,61 +94,173 @@ export default function AdminPage() {
   const [userRole, setUserRole] = useState<"admin" | "messages" | null>(null);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [messagesData, setMessagesData] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loginError, setLoginError] = useState("");
+  const [require2fa, setRequire2fa] = useState(false);
+  const [twoFactorToken, setTwoFactorToken] = useState("");
+  const [qrCodeUrl, setQrCodeUrl] = useState("");
+  const [twoFactorSetupToken, setTwoFactorSetupToken] = useState("");
+  const [messagesData, setMessagesData] = useState<Message[]>([]);
   const [config, setConfig] = useState<ImageConfig | null>(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
-  const [activeTab, setActiveTab] = useState<"banners" | "hero" | "products" | "manufacturing" | "parallax" | "content" | "layout">("banners");
+  const [activeTab, setActiveTab] = useState<string>("hero");
+  const [csrfToken, setCsrfToken] = useState("");
   const dragItem = useRef<number | null>(null);
   const dragOverItem = useRef<number | null>(null);
 
   useEffect(() => {
-    const loadConfig = async () => {
-      // Prevent Firebase call if API key is a placeholder
-      if (!process.env.NEXT_PUBLIC_FIREBASE_API_KEY || process.env.NEXT_PUBLIC_FIREBASE_API_KEY === "XXXX") {
-        setConfig({ hero: { mainImage: "" }, banners: [], products: [], manufacturing: { image: "" }, parallax: [] });
-        return;
-      }
-
-      try {
-        const docRef = doc(db, "config", "main");
-        const docSnap = await getDoc(docRef);
-        if (docSnap.exists()) {
-          setConfig(docSnap.data() as ImageConfig);
-        } else {
-          // Default empty if none
-          setConfig({ hero: { mainImage: "" }, banners: [], products: [], manufacturing: { image: "" }, parallax: [] });
-        }
-      } catch (err) {
-        console.error(err);
-        alert("Failed to load config from Firebase");
-      }
-    };
-    loadConfig();
+    fetch('/api/auth/csrf', { credentials: 'include' })
+      .then(res => res.json())
+      .then(data => {
+        if (data.csrfToken) setCsrfToken(data.csrfToken);
+      })
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
-    if (!userRole) return;
-    try {
-      const q = query(collection(db, "messages"), orderBy("createdAt", "desc"));
-      const unsub = onSnapshot(q, (snap) => {
-        setMessagesData(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-      });
-      return () => unsub();
-    } catch (e) {
-      console.error("Messages fetch failed:", e);
-    }
+    const loadConfig = async () => {
+      try {
+        const res = await fetch('/api/config', { credentials: 'include' });
+        if (res.status === 401) {
+          setUserRole(null);
+          return;
+        }
+        if (res.ok) {
+          setConfig(await res.json());
+        } else {
+          setConfig({ hero: { mainImage: "" }, banners: [], products: [], manufacturing: { image: "" }, parallax: [] });
+        }
+      } catch (err) {
+        console.error("Failed to load config");
+        setConfig({ hero: { mainImage: "" }, banners: [], products: [], manufacturing: { image: "" }, parallax: [] });
+      }
+    };
+    loadConfig();
   }, [userRole]);
 
-  const handleLogin = (e: React.FormEvent) => {
+  useEffect(() => {
+    if (!userRole) return;
+    const loadMessages = async () => {
+      try {
+        const res = await fetch('/api/messages', { credentials: 'include' });
+        if (res.status === 401) {
+          setUserRole(null);
+          return;
+        }
+        if (res.ok) {
+          setMessagesData(await res.json());
+        }
+      } catch (e) {
+        console.error("Messages fetch failed");
+      }
+    };
+    loadMessages();
+  }, [userRole]);
+
+  useEffect(() => {
+    fetch('/api/auth/me', { credentials: 'include' })
+      .then(res => res.json())
+      .then(data => {
+        if (data.authenticated) {
+          setUserRole(data.user.role);
+          if (data.user.role === "messages") setActiveTab("messages");
+        } else {
+          setUserRole(null);
+        }
+        setLoading(false);
+      })
+      .catch(() => {
+        setUserRole(null);
+        setLoading(false);
+      });
+  }, []);
+
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if ((username === "admin" || !username) && password === ADMIN_PASSWORD) {
-      setUserRole("admin");
-    } else if (username === "messages" && password === "Ab@123messages") {
-      setUserRole("messages");
-      setActiveTab("messages" as any);
-    } else {
-      alert("Incorrect username or password");
+    setLoginError("");
+    
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 
+          'Content-Type': 'application/json',
+          'X-CSRF-Token': csrfToken
+        },
+        credentials: 'include',
+        body: JSON.stringify({ username, password, token: require2fa ? twoFactorToken : undefined })
+      });
+      const data = await res.json();
+      
+      if (!res.ok) {
+        setLoginError(data.error || "Login failed");
+        return;
+      }
+
+      if (data.require2fa) {
+        setRequire2fa(true);
+        return;
+      }
+
+      setUserRole(data.role);
+      if (data.role === "messages") setActiveTab("messages");
+    } catch (err) {
+      setLoginError("An unexpected error occurred");
+    }
+  };
+
+  const handleLogout = async () => {
+    await fetch('/api/auth/logout', { 
+      method: 'POST',
+      headers: { 'X-CSRF-Token': csrfToken },
+      credentials: 'include'
+    });
+    setUserRole(null);
+    setUsername("");
+    setPassword("");
+    setRequire2fa(false);
+    setTwoFactorToken("");
+  };
+
+  const setup2FA = async () => {
+    try {
+      const res = await fetch('/api/auth/2fa/setup', { 
+        method: 'POST',
+        headers: { 'X-CSRF-Token': csrfToken },
+        credentials: 'include'
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setQrCodeUrl(data.qrCodeUrl);
+      } else {
+        alert(data.error || "Failed to setup 2FA");
+      }
+    } catch (e) {
+      alert("Error setting up 2FA");
+    }
+  };
+
+  const verifySetup2FA = async () => {
+    try {
+      const res = await fetch('/api/auth/2fa/verify', {
+        method: 'POST',
+        headers: { 
+          'Content-Type': 'application/json',
+          'X-CSRF-Token': csrfToken
+        },
+        credentials: 'include',
+        body: JSON.stringify({ token: twoFactorSetupToken })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        alert("2FA enabled successfully!");
+        setQrCodeUrl("");
+        setTwoFactorSetupToken("");
+      } else {
+        alert(data.error || "Failed to verify token");
+      }
+    } catch (e) {
+      alert("Error verifying 2FA");
     }
   };
 
@@ -150,14 +268,27 @@ export default function AdminPage() {
     if (!config) return;
     setSaving(true);
     try {
-      const docRef = doc(db, "config", "main");
-      await setDoc(docRef, config);
-      
+      const res = await fetch('/api/config', {
+        method: 'POST',
+        headers: { 
+          'Content-Type': 'application/json',
+          'X-CSRF-Token': csrfToken
+        },
+        credentials: 'include',
+        body: JSON.stringify(config)
+      });
+      if (res.status === 401) {
+        setUserRole(null);
+        setSaving(false);
+        return;
+      }
+      if (!res.ok) throw new Error("Failed to save");
+      window.dispatchEvent(new Event("config-updated"));
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
     } catch (err) {
-      console.error(err);
-      alert("Failed to save changes to Firebase");
+      console.error("Save config error");
+      alert("Failed to save changes to the server");
     }
     setSaving(false);
   };
@@ -177,7 +308,7 @@ export default function AdminPage() {
   const updateProductField = (index: number, field: "category" | "title" | "desc", value: string) => {
     if (!config) return;
     const products = [...config.products];
-    products[index] = { ...products[index], [field]: value };
+    products[index] = { ...products[index], [field]: DOMPurify.sanitize(value) };
     setConfig({ ...config, products });
   };
 
@@ -219,7 +350,7 @@ export default function AdminPage() {
   const updateParallaxAlt = (index: number, alt: string) => {
     if (!config) return;
     const parallax = [...config.parallax];
-    parallax[index] = { ...parallax[index], alt };
+    parallax[index] = { ...parallax[index], alt: DOMPurify.sanitize(alt) };
     setConfig({ ...config, parallax });
   };
 
@@ -260,7 +391,7 @@ export default function AdminPage() {
     if (!config) return;
     setConfig({
       ...config,
-      content: { ...config.content, [key]: value },
+      content: { ...config.content, [key]: DOMPurify.sanitize(value) },
     });
   };
 
@@ -282,7 +413,7 @@ export default function AdminPage() {
       const draggedItemContent = newOrder[dragItem.current];
       newOrder.splice(dragItem.current, 1);
       newOrder.splice(dragOverItem.current, 0, draggedItemContent);
-      
+
       setConfig({ ...config, sectionOrder: newOrder });
     }
     dragItem.current = null;
@@ -294,6 +425,14 @@ export default function AdminPage() {
   };
 
   // Login screen
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center">
+        <p className="text-[#4A4A4A]">Loading...</p>
+      </div>
+    );
+  }
+
   if (!userRole) {
     return (
       <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center px-6">
@@ -303,25 +442,48 @@ export default function AdminPage() {
           </div>
           <h1 className="font-outfit font-bold text-2xl text-center text-[#1A1A1A] mb-2">Admin Panel</h1>
           <p className="text-center text-[#4A4A4A] text-sm mb-8">Enter credentials to manage site</p>
-          <input
-            type="text"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            placeholder="Username (optional for admin)"
-            className="w-full px-4 py-3 rounded-xl border border-[#C9B8A6] text-[#1A1A1A] bg-[#FAFAFA] focus:outline-none focus:border-[#C9A84C] focus:ring-2 focus:ring-[#C9A84C]/20 mb-4"
-          />
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="Password"
-            className="w-full px-4 py-3 rounded-xl border border-[#C9B8A6] text-[#1A1A1A] bg-[#FAFAFA] focus:outline-none focus:border-[#C9A84C] focus:ring-2 focus:ring-[#C9A84C]/20 mb-4"
-          />
+          
+          {loginError && (
+            <div className="bg-red-50 text-red-600 p-3 rounded-xl mb-4 text-sm text-center">
+              {loginError}
+            </div>
+          )}
+
+          {!require2fa ? (
+            <>
+              <input
+                type="text"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="Username"
+                className="w-full px-4 py-3 rounded-xl border border-[#C9B8A6] text-[#1A1A1A] bg-[#FAFAFA] focus:outline-none focus:border-[#C9A84C] focus:ring-2 focus:ring-[#C9A84C]/20 mb-4"
+                required
+              />
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Password"
+                className="w-full px-4 py-3 rounded-xl border border-[#C9B8A6] text-[#1A1A1A] bg-[#FAFAFA] focus:outline-none focus:border-[#C9A84C] focus:ring-2 focus:ring-[#C9A84C]/20 mb-4"
+                required
+              />
+            </>
+          ) : (
+            <input
+              type="text"
+              value={twoFactorToken}
+              onChange={(e) => setTwoFactorToken(e.target.value)}
+              placeholder="6-digit 2FA Code"
+              className="w-full px-4 py-3 rounded-xl border border-[#C9B8A6] text-[#1A1A1A] bg-[#FAFAFA] focus:outline-none focus:border-[#C9A84C] focus:ring-2 focus:ring-[#C9A84C]/20 mb-4 text-center tracking-widest font-mono text-lg"
+              required
+            />
+          )}
+
           <button
             type="submit"
             className="w-full py-3 rounded-xl bg-[#8B7355] text-white font-semibold hover:bg-[#C9A84C] transition-colors"
           >
-            Login
+            {require2fa ? "Verify 2FA" : "Login"}
           </button>
         </form>
       </div>
@@ -345,9 +507,10 @@ export default function AdminPage() {
     { key: "parallax" as const, label: "Parallax BG", icon: <Move size={18} /> },
     { key: "content" as const, label: "Text Content", icon: <FileText size={18} /> },
     { key: "messages" as const, label: "Messages", icon: <MessageSquareText size={18} /> },
+    { key: "security" as const, label: "Security", icon: <ShieldCheck size={18} /> },
   ];
-  
-  const tabs = userRole === "messages" ? allTabs.filter(t => t.key === "messages") : allTabs;
+
+  const tabs = userRole === "messages" ? allTabs.filter(t => t.key === "messages" || t.key === "security") : allTabs;
 
   return (
     <div className="min-h-screen bg-[#FAFAFA]">
@@ -369,11 +532,16 @@ export default function AdminPage() {
             <button
               onClick={saveConfig}
               disabled={saving || userRole === "messages"}
-              className={`px-6 py-2 rounded-xl text-white text-sm font-semibold flex items-center gap-2 transition-colors ${
-                saved ? "bg-green-500" : (saving || userRole === "messages") ? "bg-[#C9B8A6]" : "bg-[#8B7355] hover:bg-[#C9A84C]"
-              } disabled:opacity-50`}
+              className={`px-6 py-2 rounded-xl text-white text-sm font-semibold flex items-center gap-2 transition-colors ${saved ? "bg-green-500" : (saving || userRole === "messages") ? "bg-[#C9B8A6]" : "bg-[#8B7355] hover:bg-[#C9A84C]"
+                } disabled:opacity-50`}
             >
               <Save size={16} /> {saved ? "Saved!" : saving ? "Saving..." : "Save Changes"}
+            </button>
+            <button
+              onClick={handleLogout}
+              className="px-4 py-2 rounded-xl bg-red-50 text-red-600 text-sm font-semibold flex items-center gap-2 hover:bg-red-100 transition-colors"
+            >
+              <LogOut size={16} /> Logout
             </button>
           </div>
         </div>
@@ -385,12 +553,11 @@ export default function AdminPage() {
           {tabs.map((tab) => (
             <button
               key={tab.key}
-              onClick={() => setActiveTab(tab.key)}
-              className={`px-5 py-3 rounded-xl text-sm font-semibold flex items-center gap-2 transition-all whitespace-nowrap ${
-                activeTab === tab.key
-                  ? "bg-[#8B7355] text-white shadow-lg shadow-[#8B7355]/20"
-                  : "bg-white text-[#4A4A4A] border border-[#EAEAEA] hover:border-[#C9B8A6]"
-              }`}
+              onClick={() => setActiveTab(tab.key as string)}
+              className={`px-5 py-3 rounded-xl text-sm font-semibold flex items-center gap-2 transition-all whitespace-nowrap ${activeTab === tab.key
+                ? "bg-[#8B7355] text-white shadow-lg shadow-[#8B7355]/20"
+                : "bg-white text-[#4A4A4A] border border-[#EAEAEA] hover:border-[#C9B8A6]"
+                }`}
             >
               {tab.icon} {tab.label}
             </button>
@@ -404,7 +571,7 @@ export default function AdminPage() {
               <h2 className="font-outfit font-bold text-2xl text-[#1A1A1A] mb-2">Drag & Drop Layout Builder</h2>
               <p className="text-[#4A4A4A] text-sm">Rearrange the main sections of your website by dragging them up or down. Don't forget to click "Save Changes".</p>
             </div>
-            
+
             <div className="bg-white rounded-2xl border border-[#EAEAEA] p-4 flex flex-col gap-3">
               {config.sectionOrder.map((sectionName, index) => (
                 <div
@@ -490,7 +657,7 @@ export default function AdminPage() {
                 <Plus size={16} /> New Category
               </button>
             </div>
-            
+
             {Array.from(new Set(config.products.map(p => p.category))).map(cat => (
               <div key={cat} className="space-y-4 mb-10 pb-6 border-b border-[#EAEAEA] last:border-b-0">
                 <div className="flex justify-between items-center">
@@ -499,7 +666,7 @@ export default function AdminPage() {
                     <Plus size={14} /> Add to {cat}
                   </button>
                 </div>
-                
+
                 {config.products.map((prod, i) => {
                   if (prod.category !== cat) return null;
                   return (
@@ -610,7 +777,7 @@ export default function AdminPage() {
               <h2 className="font-outfit font-bold text-2xl text-[#1A1A1A] mb-2">Website Content</h2>
               <p className="text-[#4A4A4A] text-sm">Edit the titles and descriptions found across the site.</p>
             </div>
-            
+
             <div className="bg-white rounded-2xl border border-[#EAEAEA] p-6 space-y-6">
               <h3 className="font-outfit font-bold text-lg text-[#C9A84C] border-b border-[#EAEAEA] pb-2">Hero Section</h3>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -710,7 +877,7 @@ export default function AdminPage() {
                 <p className="text-[#4A4A4A] text-sm">View messages sent from the "Get in Touch" form.</p>
               </div>
             </div>
-            
+
             {messagesData.length === 0 ? (
               <div className="bg-white rounded-2xl border-2 border-dashed border-[#C9B8A6] p-12 text-center">
                 <MessageSquareText size={40} className="mx-auto text-[#C9B8A6] mb-3" />
@@ -735,6 +902,49 @@ export default function AdminPage() {
                 ))}
               </div>
             )}
+          </div>
+        )}
+        {/* Security Tab */}
+        {activeTab === "security" && (
+          <div className="space-y-6">
+            <div className="flex justify-between items-center">
+              <div>
+                <h2 className="font-outfit font-bold text-2xl text-[#1A1A1A] mb-2">Security Settings</h2>
+                <p className="text-[#4A4A4A] text-sm">Manage your account security.</p>
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-[#EAEAEA] p-6 space-y-4">
+              <h3 className="font-outfit font-bold text-lg text-[#1A1A1A]">Two-Factor Authentication (2FA)</h3>
+              <p className="text-[#4A4A4A] text-sm mb-4">Add an extra layer of security to your account.</p>
+              
+              {!qrCodeUrl ? (
+                <button
+                  onClick={setup2FA}
+                  className="px-4 py-2 rounded-xl bg-[#8B7355] text-white text-sm font-semibold flex items-center gap-2 hover:bg-[#C9A84C] transition-colors"
+                >
+                  <ShieldCheck size={16} /> Enable 2FA
+                </button>
+              ) : (
+                <div className="space-y-4 max-w-sm">
+                  <p className="text-sm text-[#4A4A4A]">Scan this QR code with your authenticator app (like Google Authenticator or Authy).</p>
+                  <img src={qrCodeUrl} alt="2FA QR Code" className="w-48 h-48 border border-[#EAEAEA] rounded-xl p-2 bg-white" />
+                  <input
+                    type="text"
+                    value={twoFactorSetupToken}
+                    onChange={(e) => setTwoFactorSetupToken(e.target.value)}
+                    placeholder="Enter 6-digit code to verify"
+                    className="w-full px-4 py-3 rounded-xl border border-[#C9B8A6] text-[#1A1A1A] bg-[#FAFAFA] focus:outline-none focus:border-[#C9A84C]"
+                  />
+                  <button
+                    onClick={verifySetup2FA}
+                    className="w-full py-3 rounded-xl bg-[#8B7355] text-white font-semibold hover:bg-[#C9A84C] transition-colors"
+                  >
+                    Verify & Enable
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>

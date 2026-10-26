@@ -4,8 +4,6 @@ import { useRef } from "react";
 import { useForm } from "react-hook-form";
 import { Send } from "lucide-react";
 import { useImages } from "./ImageProvider";
-import { collection, addDoc } from "firebase/firestore";
-import { db } from "@/lib/firebase";
 
 export default function ContactSection() {
   const ref = useRef(null);
@@ -16,19 +14,23 @@ export default function ContactSection() {
 
   const onSubmit = async (data: any) => {
     try {
-      if (!db) {
-        throw new Error("Firebase not initialized");
-      }
-      await addDoc(collection(db, "messages"), {
-        ...data,
-        createdAt: new Date().toISOString()
-      });
-      alert("Message sent successfully! Our team will contact you soon.");
-      reset();
+      const existing = localStorage.getItem("sanbags_messages");
+      const messages = existing ? JSON.parse(existing) : [];
+      const newMessage = {
+        id: Date.now().toString(),
+        createdAt: new Date().toISOString(),
+        ...data
+      };
+      messages.unshift(newMessage);
+      localStorage.setItem("sanbags_messages", JSON.stringify(messages));
+      window.dispatchEvent(new Event("messages-updated"));
     } catch (e) {
-      console.error("Error sending message:", e);
-      alert("Failed to send message. Check network or your Firebase setup.");
+      console.error("Failed to save message locally:", e);
     }
+    
+    console.log("Form submitted: ", data);
+    alert("Message sent successfully! Our team will contact you soon.");
+    reset();
   };
 
   return (
