@@ -1,7 +1,7 @@
 "use client";
 import { useState, useEffect, useRef } from "react";
 import type { ImageConfig } from "@/lib/types";
-import { Upload, Save, LogIn, Image as ImageIcon, Layers, Factory, Move, Plus, Trash2, Eye, FileText, PanelTop, LayoutList, GripVertical, MessageSquareText, LogOut, ShieldCheck } from "lucide-react";
+import { Upload, Save, LogIn, Image as ImageIcon, Layers, Factory, Move, Plus, Trash2, Eye, FileText, PanelTop, LayoutList, GripVertical, MessageSquareText, LogOut, ShieldCheck, ChevronDown } from "lucide-react";
 import DOMPurify from "isomorphic-dompurify";
 
 type Message = { id: string | number; name: string; phone: string; message: string; createdAt: string };
@@ -106,6 +106,7 @@ export default function AdminPage() {
   const [saved, setSaved] = useState(false);
   const [activeTab, setActiveTab] = useState<string>("hero");
   const [csrfToken, setCsrfToken] = useState("");
+  const [expandedProduct, setExpandedProduct] = useState<number | null>(null);
   const dragItem = useRef<number | null>(null);
   const dragOverItem = useRef<number | null>(null);
 
@@ -659,59 +660,89 @@ export default function AdminPage() {
             </div>
 
             {Array.from(new Set(config.products.map(p => p.category))).map(cat => (
-              <div key={cat} className="space-y-4 mb-10 pb-6 border-b border-[#EAEAEA] last:border-b-0">
-                <div className="flex justify-between items-center">
+              <div key={cat} className="mb-6">
+                {/* Category Header */}
+                <div className="flex justify-between items-center mb-3">
                   <h3 className="font-outfit font-bold text-xl text-[#C9A84C] border-l-4 border-[#C9A84C] pl-3 py-1">{cat}</h3>
                   <button onClick={() => addProductToCategory(cat)} className="px-3 py-1.5 rounded-lg bg-[#C9B8A6]/20 text-[#8B7355] text-sm font-semibold flex items-center gap-2 hover:bg-[#C9B8A6]/40 transition-colors">
                     <Plus size={14} /> Add to {cat}
                   </button>
                 </div>
 
-                {config.products.map((prod, i) => {
-                  if (prod.category !== cat) return null;
-                  return (
-                    <div key={prod.id} className="bg-white rounded-2xl border border-[#EAEAEA] p-6 space-y-4">
-                      <div className="flex justify-between items-center">
-                        <h4 className="font-outfit font-bold text-lg text-[#1A1A1A]">{prod.title || "Untitled"}</h4>
-                        <button onClick={() => removeProduct(i)} className="p-2 rounded-lg hover:bg-red-50 text-red-500 transition-colors">
-                          <Trash2 size={18} />
-                        </button>
-                      </div>
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <div>
-                          <label className="block text-xs font-semibold text-[#4A4A4A] uppercase tracking-wider mb-1">Category</label>
-                          <input
-                            value={prod.category}
-                            onChange={(e) => updateProductField(i, "category", e.target.value)}
-                            className="w-full px-3 py-2 rounded-xl border border-[#C9B8A6] text-sm text-[#1A1A1A] bg-[#FAFAFA] focus:outline-none focus:border-[#C9A84C]"
-                          />
+                {/* Product List */}
+                <div className="bg-white rounded-2xl border border-[#EAEAEA] overflow-hidden divide-y divide-[#EAEAEA]">
+                  {config.products.map((prod, i) => {
+                    if (prod.category !== cat) return null;
+                    const isExpanded = expandedProduct === i;
+                    return (
+                      <div key={prod.id}>
+                        {/* Compact Product Title Row */}
+                        <div
+                          className={`flex items-center justify-between px-4 py-3 cursor-pointer hover:bg-[#FAFAFA] transition-colors ${isExpanded ? "bg-[#FAFAFA]" : ""}`}
+                          onClick={() => setExpandedProduct(isExpanded ? null : i)}
+                        >
+                          <div className="flex items-center gap-3">
+                            <ChevronDown
+                              size={16}
+                              className={`text-[#8B7355] transition-transform duration-200 ${isExpanded ? "rotate-180" : ""}`}
+                            />
+                            {prod.image && (
+                              <img src={prod.image} alt={prod.title} className="w-8 h-8 rounded-lg object-cover border border-[#EAEAEA]" />
+                            )}
+                            <span className="font-outfit font-semibold text-sm text-[#1A1A1A]">{prod.title || "Untitled"}</span>
+                            {prod.desc && (
+                              <span className="text-xs text-[#8B7355] truncate max-w-[200px] hidden sm:inline">— {prod.desc}</span>
+                            )}
+                          </div>
+                          <button
+                            onClick={(e) => { e.stopPropagation(); removeProduct(i); }}
+                            className="p-1.5 rounded-lg hover:bg-red-50 text-red-400 hover:text-red-500 transition-colors"
+                          >
+                            <Trash2 size={15} />
+                          </button>
                         </div>
-                        <div>
-                          <label className="block text-xs font-semibold text-[#4A4A4A] uppercase tracking-wider mb-1">Title</label>
-                          <input
-                            value={prod.title}
-                            onChange={(e) => updateProductField(i, "title", e.target.value)}
-                            className="w-full px-3 py-2 rounded-xl border border-[#C9B8A6] text-sm text-[#1A1A1A] bg-[#FAFAFA] focus:outline-none focus:border-[#C9A84C]"
-                          />
-                        </div>
+
+                        {/* Expanded Product Details */}
+                        {isExpanded && (
+                          <div className="px-4 pb-4 pt-2 bg-[#FAFAFA] border-t border-[#EAEAEA] space-y-3">
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                              <div>
+                                <label className="block text-[10px] font-semibold text-[#4A4A4A] uppercase tracking-wider mb-1">Category</label>
+                                <input
+                                  value={prod.category}
+                                  onChange={(e) => updateProductField(i, "category", e.target.value)}
+                                  className="w-full px-2.5 py-1.5 rounded-lg border border-[#C9B8A6] text-xs text-[#1A1A1A] bg-white focus:outline-none focus:border-[#C9A84C]"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] font-semibold text-[#4A4A4A] uppercase tracking-wider mb-1">Title</label>
+                                <input
+                                  value={prod.title}
+                                  onChange={(e) => updateProductField(i, "title", e.target.value)}
+                                  className="w-full px-2.5 py-1.5 rounded-lg border border-[#C9B8A6] text-xs text-[#1A1A1A] bg-white focus:outline-none focus:border-[#C9A84C]"
+                                />
+                              </div>
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-semibold text-[#4A4A4A] uppercase tracking-wider mb-1">Description</label>
+                              <textarea
+                                value={prod.desc}
+                                onChange={(e) => updateProductField(i, "desc", e.target.value)}
+                                rows={2}
+                                className="w-full px-2.5 py-1.5 rounded-lg border border-[#C9B8A6] text-xs text-[#1A1A1A] bg-white focus:outline-none focus:border-[#C9A84C] resize-none"
+                              />
+                            </div>
+                            <ImageUploader
+                              currentUrl={prod.image}
+                              onUpdate={(url) => updateProductImage(i, url)}
+                              label="Product Image"
+                            />
+                          </div>
+                        )}
                       </div>
-                      <div>
-                        <label className="block text-xs font-semibold text-[#4A4A4A] uppercase tracking-wider mb-1">Description</label>
-                        <textarea
-                          value={prod.desc}
-                          onChange={(e) => updateProductField(i, "desc", e.target.value)}
-                          rows={2}
-                          className="w-full px-3 py-2 rounded-xl border border-[#C9B8A6] text-sm text-[#1A1A1A] bg-[#FAFAFA] focus:outline-none focus:border-[#C9A84C] resize-none"
-                        />
-                      </div>
-                      <ImageUploader
-                        currentUrl={prod.image}
-                        onUpdate={(url) => updateProductImage(i, url)}
-                        label="Product Image"
-                      />
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </div>
             ))}
           </div>

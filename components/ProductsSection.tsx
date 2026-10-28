@@ -8,7 +8,7 @@ import { useImages } from "./ImageProvider";
 function ProductCard({ prod, index }: { prod: { id: number; category: string; title: string; desc: string; image: string }; index: number }) {
   const cardRef = useRef(null);
   const { scrollYProgress } = useScroll({ target: cardRef, offset: ["start end", "end start"] });
-  const imgY = useTransform(scrollYProgress, [0, 1], [30, -30]);
+  const imgY = useTransform(scrollYProgress, [0, 1], [10, -10]);
 
   return (
     <motion.div
@@ -19,30 +19,25 @@ function ProductCard({ prod, index }: { prod: { id: number; category: string; ti
       transition={{ duration: 0.6, delay: index * 0.15 }}
       className="group relative cursor-pointer"
     >
-      <div className="relative h-[480px] rounded-3xl overflow-hidden bg-white border border-dusty-taupe/20 hover:shadow-2xl hover:shadow-muted-brown/15 transition-all duration-500">
+      <div className="relative h-[480px] rounded-3xl overflow-hidden bg-[#f5f0eb] border border-dusty-taupe/20 hover:shadow-2xl hover:shadow-muted-brown/15 transition-all duration-500">
+        {/* Category name at top */}
+        <div className="relative z-20 px-6 pt-5">
+          <span className="font-outfit font-bold text-xl uppercase tracking-wider text-black">{prod.category}</span>
+        </div>
+
         <motion.div
           style={{ y: imgY }}
-          className="absolute inset-[-30px] bg-cover bg-center"
+          className="absolute inset-0 top-10 flex items-center justify-center p-4"
           transition={{ type: "tween" }}
         >
           {prod.image && (
             <img
               src={prod.image}
               alt={prod.title}
-              className="w-full h-[calc(100%+60px)] object-cover opacity-90 group-hover:opacity-100 group-hover:scale-105 transition-all duration-700"
+              className="w-full h-full object-contain opacity-90 group-hover:opacity-100 group-hover:scale-105 transition-all duration-700"
             />
           )}
         </motion.div>
-
-        <div className="absolute inset-0 bg-gradient-to-t from-white/35 via-white/0 to-transparent z-10" />
-        
-        <div className="absolute bottom-0 left-0 w-full p-8 z-20">
-          <span className="text-brand-gold font-semibold text-sm uppercase tracking-wider mb-2 block">{prod.category}</span>
-          <h3 className="font-outfit text-2xl font-bold text-dark-text mb-3">{prod.title}</h3>
-          <p className="text-mid-text text-sm opacity-0 group-hover:opacity-100 transition-opacity duration-500 delay-100 leading-relaxed">
-            {prod.desc}
-          </p>
-        </div>
       </div>
     </motion.div>
   );
