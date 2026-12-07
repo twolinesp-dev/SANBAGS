@@ -46,5 +46,8 @@ next-env.d.ts
 *.sqlite
 *.sqlite3
 
+# local data directory (config now lives in Supabase)
+/data/
+
 # logs
 *.log

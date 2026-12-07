@@ -1,13 +1,13 @@
 import { NextResponse } from 'next/server';
-import { getDb } from '@/lib/db';
 import { verifySession } from '@/lib/auth';
 import { cookies } from 'next/headers';
 import { verifySync } from 'otplib';
+import { supabaseAdmin } from '@/lib/supabase';
 
 export async function POST(request: Request) {
   try {
     const { token: twoFactorToken } = await request.json();
-    
+
     if (!twoFactorToken) {
       return NextResponse.json({ error: 'Missing token' }, { status: 400 });
     }
@@ -24,15 +24,24 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const db = getDb();
-    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(payload.userId) as any;
+    const { data: user, error } = await supabaseAdmin
+      .from('users')
+      .select('*')
+      .eq('id', payload.userId)
+      .maybeSingle();
 
-    if (!user || !user.two_factor_secret) {
-      return NextResponse.json({ error: 'Invalid user or 2FA not initiated' }, { status: 400 });
+    if (error || !user || !user.two_factor_secret) {
+      return NextResponse.json(
+        { error: 'Invalid user or 2FA not initiated' },
+        { status: 400 }
+      );
     }
 
-    // Verify token
-    const isValidRes = verifySync({ token: twoFactorToken, secret: user.two_factor_secret, strategy: 'totp' });
+    const isValidRes = verifySync({
+      token: twoFactorToken,
+      secret: user.two_factor_secret,
+      strategy: 'totp',
+    });
     const isValid = isValidRes?.valid === true;
 
     if (!isValid) {
@@ -40,10 +49,12 @@ export async function POST(request: Request) {
     }
 
     // Enable 2FA
-    db.prepare('UPDATE users SET two_factor_enabled = 1 WHERE id = ?').run(user.id);
+    await supabaseAdmin
+      .from('users')
+      .update({ two_factor_enabled: true })
+      .eq('id', user.id);
 
     return NextResponse.json({ success: true });
-
   } catch (error) {
     console.error('2FA verification error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });

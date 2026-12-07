@@ -14,23 +14,23 @@ export default function ContactSection() {
 
   const onSubmit = async (data: any) => {
     try {
-      const existing = localStorage.getItem("sanbags_messages");
-      const messages = existing ? JSON.parse(existing) : [];
-      const newMessage = {
-        id: Date.now().toString(),
-        createdAt: new Date().toISOString(),
-        ...data
-      };
-      messages.unshift(newMessage);
-      localStorage.setItem("sanbags_messages", JSON.stringify(messages));
-      window.dispatchEvent(new Event("messages-updated"));
-    } catch (e) {
-      console.error("Failed to save message locally:", e);
+      const res = await fetch('/api/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      });
+
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || 'Failed to send message');
+      }
+
+      alert("Message sent successfully! Our team will contact you soon.");
+      reset();
+    } catch (e: any) {
+      console.error("Failed to send message:", e);
+      alert(e.message || "Something went wrong. Please try again.");
     }
-    
-    console.log("Form submitted: ", data);
-    alert("Message sent successfully! Our team will contact you soon.");
-    reset();
   };
 
   return (

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
-import { getDb } from '@/lib/db';
 import bcrypt from 'bcryptjs';
 import { createSession } from '@/lib/auth';
+import { supabaseAdmin } from '@/lib/supabase';
 
 const MAX_ATTEMPTS = 5;
 const LOCKOUT_DURATION_MS = 15 * 60 * 1000; // 15 minutes
@@ -11,56 +11,74 @@ export async function POST(request: Request) {
     const { username, password, token: twoFactorToken } = await request.json();
     const ip = request.headers.get('x-forwarded-for') || '127.0.0.1';
 
-    const db = getDb();
+    // --- Clean up expired lockouts ---
+    await supabaseAdmin
+      .from('rate_limits')
+      .delete()
+      .not('lockout_until', 'is', null)
+      .lt('lockout_until', new Date().toISOString());
 
-    // Clean up old rate limits
-    db.exec(`DELETE FROM rate_limits WHERE lockout_until IS NOT NULL AND lockout_until < cast(strftime('%s','now') * 1000 as int)`);
+    // --- Check rate limit ---
+    const { data: rateLimit } = await supabaseAdmin
+      .from('rate_limits')
+      .select('*')
+      .eq('ip', ip)
+      .eq('username', username)
+      .maybeSingle();
 
-    // Check rate limit
-    const getRateLimit = db.prepare(`SELECT * FROM rate_limits WHERE ip = ? AND username = ?`);
-    let rateLimit = getRateLimit.get(ip, username) as any;
-
-    if (rateLimit && rateLimit.lockout_until) {
-      if (rateLimit.lockout_until > Date.now()) {
-        return NextResponse.json({ error: 'Too many attempts. Account locked temporarily.' }, { status: 429 });
-      }
+    if (rateLimit?.lockout_until && new Date(rateLimit.lockout_until) > new Date()) {
+      return NextResponse.json(
+        { error: 'Too many attempts. Account locked temporarily.' },
+        { status: 429 }
+      );
     }
 
-    const user = db.prepare('SELECT * FROM users WHERE username = ?').get(username) as any;
+    // --- Fetch user ---
+    const { data: user, error: userError } = await supabaseAdmin
+      .from('users')
+      .select('*')
+      .eq('username', username)
+      .maybeSingle();
 
-    if (!user) {
-      recordFailedAttempt(db, ip, username, rateLimit);
+    if (userError || !user) {
+      await recordFailedAttempt(ip, username, rateLimit);
       return NextResponse.json({ error: 'Invalid username or password' }, { status: 401 });
     }
 
+    // --- Verify password ---
     const isMatch = await bcrypt.compare(password, user.password_hash);
-    
     if (!isMatch) {
-      recordFailedAttempt(db, ip, username, rateLimit);
+      await recordFailedAttempt(ip, username, rateLimit);
       return NextResponse.json({ error: 'Invalid username or password' }, { status: 401 });
     }
 
-    // Reset rate limits on success
-    db.prepare('DELETE FROM rate_limits WHERE ip = ? AND username = ?').run(ip, username);
+    // --- Reset rate limits on success ---
+    await supabaseAdmin
+      .from('rate_limits')
+      .delete()
+      .eq('ip', ip)
+      .eq('username', username);
 
-    // If 2FA enabled, verify token
+    // --- Handle 2FA ---
     if (user.two_factor_enabled) {
       if (!twoFactorToken) {
         return NextResponse.json({ require2fa: true, message: '2FA token required' });
       }
 
-      // Check the token against the secret
       const { verifySync } = require('otplib');
-      const isValidRes = verifySync({ token: twoFactorToken, secret: user.two_factor_secret, strategy: 'totp' });
-      const isValid = isValidRes?.valid === true;
-      
-      if (!isValid) {
+      const isValidRes = verifySync({
+        token: twoFactorToken,
+        secret: user.two_factor_secret,
+        strategy: 'totp',
+      });
+      if (!isValidRes?.valid) {
         return NextResponse.json({ error: 'Invalid 2FA token' }, { status: 401 });
       }
     }
 
+    // --- Create session ---
     const token = await createSession(user.id, user.role, user.username);
-    
+
     const response = NextResponse.json({ success: true, role: user.role });
     response.cookies.set({
       name: 'auth_session',
@@ -69,25 +87,30 @@ export async function POST(request: Request) {
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
       path: '/',
-      maxAge: 60 * 60 * 24 // 24 hours
+      maxAge: 60 * 60 * 24, // 24 hours
     });
 
     return response;
-
   } catch (error) {
     console.error('Login error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
 
-function recordFailedAttempt(db: any, ip: string, username: string, rateLimit: any) {
+async function recordFailedAttempt(ip: string, username: string, rateLimit: any) {
   if (rateLimit) {
     const attempts = rateLimit.attempts + 1;
-    const lockout_until = attempts >= MAX_ATTEMPTS ? Date.now() + LOCKOUT_DURATION_MS : null;
-    db.prepare('UPDATE rate_limits SET attempts = ?, lockout_until = ?, updated_at = cast(strftime("%s","now") as int) WHERE id = ?')
-      .run(attempts, lockout_until, rateLimit.id);
+    const lockout_until =
+      attempts >= MAX_ATTEMPTS
+        ? new Date(Date.now() + LOCKOUT_DURATION_MS).toISOString()
+        : null;
+    await supabaseAdmin
+      .from('rate_limits')
+      .update({ attempts, lockout_until, updated_at: new Date().toISOString() })
+      .eq('id', rateLimit.id);
   } else {
-    db.prepare('INSERT INTO rate_limits (ip, username, attempts) VALUES (?, ?, 1)')
-      .run(ip, username);
+    await supabaseAdmin
+      .from('rate_limits')
+      .insert({ ip, username, attempts: 1 });
   }
 }
